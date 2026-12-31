@@ -2,6 +2,39 @@
 
 独立的玩家日历，目标域名：`arknights.jackdeng500.top`。这是首版，当前收录 2026-12-02 起的近期活动与 2027 年 1 月已公布日程，日期网格延伸到已公布的最晚凭证截止日（2027-02-19），**不是活动版本的实际持续范围，也不是完整开服档案**。
 
+本仓库不包含 `CNAME`，也不改 DNS。Cloudflare Pages 自定义域名绑定另行处理。
+
+## 内容文件
+
+日程内容放在普通数据文件里，后续更新优先只改这些文件：
+
+| 文件 | 内容 |
+| --- | --- |
+| `data.js` | 收录范围、封面、阶段标签、全部活动日期、说明、来源和配图字段 |
+| `art/` | 页面使用的 WebP 配图 |
+
+页面结构和交互在 `index.html`、`site.js`、`site.css`、`export-image.js`。日常改排期时通常不用动这些文件。`scripts/validate-data.cjs` 用来检查 `data.js`。
+
+当前 `data.js` 中的日期来自官方公告或制作组通讯，不是占位示例。只有上/中/下旬预告、尚未给出确切日期的项目使用 `window`，`start` 和 `end` 保持 `null`。
+
+## 发布方式
+
+默认分支是 `main`。Cloudflare Pages 连接到本仓库后，**向 `main` 推送就会发布更新**。
+
+本助手和 Codex 都可以克隆仓库、修改内容文件，并推送到 `main`：
+
+```bash
+git clone https://github.com/hunterdeng500/arknights-calendar.git
+cd arknights-calendar
+# 编辑 data.js，必要时补充 art/ 配图
+node scripts/validate-data.cjs
+git add data.js art
+git commit -m "Update Arknights calendar content"
+git push origin main
+```
+
+内容更新以 `main` 为准，不要只留在功能分支或 Pull Request 上。
+
 ## 维护日历
 
 **常规更新只编辑 `data.js`**，它是日程的唯一数据源。前端不依赖任何后端或构建工具。所有日期都是国服北京时间 UTC+8。
