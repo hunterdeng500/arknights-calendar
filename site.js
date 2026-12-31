@@ -32,7 +32,7 @@ const sc = $("#scroller"),
   inside = $("#inside"),
   board = $("#board"),
   list = $("#checklist");
-// Single source of truth: data.js; dates are China server civil time.
+// Current data and 2026 quarterly archive share the same schema; dates are China civil time.
 const DAY = 86400000;
 const parseDate = value => Date.parse(value.length === 10 ? value + "T00:00:00Z" : value + "Z");
 const epoch = parseDate(calendarData.rangeStart);
@@ -51,7 +51,7 @@ const events = calendarData.events.map(e=>{
   const checkable = !expired && e.checklist && !!e.end;
   return {...e,rawTitle:e.title,title:escapeHtml(e.title),a:escapeHtml(e.summary),b:escapeHtml(e.note||""),
     date:escapeHtml(e.window || (dateLabel(e.start)+(e.end?" — "+dateLabel(e.end):" · 仅开启节点"))),
-    archive:expired,checkable,noArt:!e.art,links:[["官方公告",e.source],...(e.link?[["活动入口",e.link]]:[])]};
+    archive:expired,checkable,noArt:!e.art,links:[[e.sourceLabel||"官方公告",e.source],...(e.link?[[e.linkLabel||"活动入口",e.link]]:[])]};
 });
 const historyArt = Object.fromEntries(events.filter(e=>e.art).map(e=>[e.id,{file:e.art,source:e.artSource,kind:e.artLabel}]));
 const currentEvents = events.filter(e=>e.checkable);
@@ -68,7 +68,7 @@ const tracks=[null,[],[],[],[],[]];
 const visualBand=raw=>raw;
 const shortDate=x=>x.slice(5).replace("T"," ").replace("-",".");
 for (const e of events.filter(e=>e.start).sort((a,b)=>parseDate(a.start)-parseDate(b.start))) {
- const start=dateIndex(e.start), left=e.end?start-1:Math.floor(start)-1;
+ const start=Math.max(0,dateIndex(e.start)), left=e.end?start-1:Math.floor(start)-1;
  const right=e.end?Math.min(dayCount,dateIndex(e.end)+1/1440)-1:Math.floor(start);
  const sub=escapeHtml(shortDate(e.start)+(e.end?" — "+shortDate(e.end):" · 开启"));
  const b=[e.id,left,right,escapeHtml(e.shortTitle)||e.title,sub,categoryColors[e.category],e.end?"":"开启",e.art,e.end?undefined:1];
@@ -149,27 +149,38 @@ $("#dates").innerHTML = days
 $("#filters").innerHTML = names
   .map((n, i) => '<button data-g="' + i + '">' + n + "</button>")
   .join("");
-// Leave distant banners unloaded until they approach the scrolling viewport.
-const artwork =
-  "IntersectionObserver" in window
-    ? new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries)
-            if (entry.isIntersecting) {
-              const img = entry.target;
-              img.src = img.dataset.src;
-              artwork.unobserve(img);
-            }
-        },
-        { rootMargin: "180px 210px" },
-      )
-    : null;
+// Decode a shared atlas only when one of its historical images enters the viewport.
+const atlasPromises=new Map(), cropPromises=new Map();
+function archivedArt(key) {
+  const region=archiveArt2026[key];
+  if(!region) return Promise.resolve("art/"+key+".webp");
+  if(cropPromises.has(key)) return cropPromises.get(key);
+  const [sheet,x,y,w,h]=region;
+  if(!atlasPromises.has(sheet)){
+    atlasPromises.set(sheet,new Promise((resolve,reject)=>{
+      const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>reject(new Error("图集加载失败"));im.src="art/"+sheet+".webp";
+    }));
+  }
+  const result=atlasPromises.get(sheet).then(im=>new Promise((resolve,reject)=>{
+    const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
+    canvas.getContext("2d").drawImage(im,x,y,w,h,0,0,w,h);
+    canvas.toBlob(blob=>blob?resolve(URL.createObjectURL(blob)):reject(new Error("图片裁切失败")),"image/webp",.85);
+  }));
+  cropPromises.set(key,result);return result;
+}
+function loadArchiveImage(img) {
+  if(img.dataset.loading||img.getAttribute("src"))return;
+  img.dataset.loading="1";
+  archivedArt(img.dataset.atlas).then(url=>{img.src=url;}).catch(()=>{img.hidden=true;});
+}
+const artwork="IntersectionObserver" in window
+  ? new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){loadArchiveImage(entry.target);artwork.unobserve(entry.target);}},
+  {rootMargin:"180px 210px"}) : null;
 function lazy(art) {
-  return 'src="art/' + art + '.webp"';
+  return archiveArt2026[art]?'data-atlas="'+art+'"':'src="art/'+art+'.webp"';
 }
 function watch() {
-  if (artwork)
-    $$("img[data-src]:not([src])").forEach((img) => artwork.observe(img));
+  $$("img[data-atlas]:not([src]):not([data-loading])").forEach(img=>artwork?artwork.observe(img):loadArchiveImage(img));
 }
 function band(raw) {
   const [id, start, end, title, sub, color, tag, defaultArt = id, mode] = visualBand(raw);
@@ -369,7 +380,8 @@ function detail(id, origin) {
   const pic = new Image();
   pic.className = "detailPic";
   pic.alt = "";
-  pic.src = info ? "art/" + info.file + ".webp" : art?.dataset.src || art?.src || "art/" + id + ".webp";
+  if(info) archivedArt(info.file).then(url=>{pic.src=url;}).catch(()=>{pic.hidden=true;});
+  else pic.src=art?.src || "art/"+id+".webp";
   if (info) {
     const caption = document.createElement("div");
     caption.className = "archiveArtCaption";
@@ -556,7 +568,7 @@ $("#pending").onchange = drawList;
 $("#find").onclick = search;
 $("#help").onclick = () =>
   show(
-    '<h2 id="title">使用日历</h2><p>拖动日期栏、版本栏或下方活动时间轴，也可滑动触控板或使用上方滑轨翻阅。点击日期查看当天项目，点色条查奖励和官方链接。首版收录近期国服活动，后续逐步补齐历史。点月份可按活动阶段跳转。仅公布档期的项目列于待定预告，不假设具体日期；已结束或仅作信息提示的项目不计入待办。明确至几点结束的活动按官方北京时间展示。</p><p>把焦点放到时间轴后，用左右方向键移动一天，Page Up 和 Page Down 翻页，Home 和 End 到达两端。按 / 搜索，Esc 关闭弹窗。</p><p>清单只保存在当前浏览器。点击右上角“下载月图”可保存从今天起未来 30 天的 PNG 时间轴（最多 30 天，末尾不足按实际天数导出，不受当前筛选影响）。国服时间为 UTC+8，资料为非官方整理，请以游戏内及官方公告为准。</p>',
+    '<h2 id="title">使用日历</h2><p>拖动日期栏、版本栏或下方活动时间轴，也可滑动触控板或使用上方滑轨翻阅。点击日期查看当天项目，点色条查奖励和官方链接。已扩展 2026 全年国服活动与轮换档案，跨年仍有效的活动保留真实截止时间。常驻寻访及部分档案补充来自 PRTS，具体以详情来源为准。当前收录范围不是单一版本持续时间。点月份可按活动阶段跳转。仅公布档期的项目列于待定预告，不假设具体日期；已结束或仅作信息提示的项目不计入待办。明确至几点结束的活动按官方北京时间展示。</p><p>把焦点放到时间轴后，用左右方向键移动一天，Page Up 和 Page Down 翻页，Home 和 End 到达两端。按 / 搜索，Esc 关闭弹窗。</p><p>清单只保存在当前浏览器。点击右上角“下载月图”可保存从今天起未来 30 天的 PNG 时间轴（最多 30 天，末尾不足按实际天数导出，不受当前筛选影响）。国服时间为 UTC+8，资料为非官方整理，请以游戏内及官方公告为准。</p>',
   );
 $("#back").onclick = () => window.scrollTo(0, 0);
 $("#close").onclick = () => dialog.close();

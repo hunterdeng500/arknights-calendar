@@ -1,9 +1,9 @@
-// 国服北京时间 UTC+8；end 为官方公告最后有效分钟（含）。未知日期请使用 window，不要猜测。
+// 国服北京时间 UTC+8；end 为公告结束时刻。未知日期请使用 window，不要猜测。
 const calendarData = {
   "title": "明日方舟·国服活动日历",
-  "updated": "2026-12-31",
-  "rangeStart": "2026-12-02",
-  "rangeEnd": "2027-02-19",
+  "updated": "2027-01-01",
+  "rangeStart": "2026-01-01",
+  "rangeEnd": "2027-05-01",
   "hero": {
     "title": "再造霸迩萨",
     "tag": "SIDESTORY",
@@ -13,6 +13,130 @@ const calendarData = {
     "art": "5192-0"
   },
   "versions": [
+    {
+      "start": "2026-01-01",
+      "label": "跨年纪念2026 / 引航者试炼"
+    },
+    {
+      "start": "2026-01-09",
+      "label": "雅赛努斯复仇记"
+    },
+    {
+      "start": "2026-01-16",
+      "label": "慵懒心意"
+    },
+    {
+      "start": "2026-01-27",
+      "label": "相见欢·复刻"
+    },
+    {
+      "start": "2026-02-10",
+      "label": "辞岁行 · 春节"
+    },
+    {
+      "start": "2026-02-24",
+      "label": "矢量突破·巫术之夜"
+    },
+    {
+      "start": "2026-03-10",
+      "label": "十字路口"
+    },
+    {
+      "start": "2026-03-14",
+      "label": "卫戍协议：盟约"
+    },
+    {
+      "start": "2026-03-27",
+      "label": "挽歌燃烧殆尽·复刻"
+    },
+    {
+      "start": "2026-04-01",
+      "label": "愚人节活动"
+    },
+    {
+      "start": "2026-04-07",
+      "label": "人们，我们"
+    },
+    {
+      "start": "2026-04-25",
+      "label": "七周年前瞻"
+    },
+    {
+      "start": "2026-05-01",
+      "label": "相变临界 · 七周年"
+    },
+    {
+      "start": "2026-05-22",
+      "label": "众生行记·复刻"
+    },
+    {
+      "start": "2026-06-01",
+      "label": "泡影苍霆"
+    },
+    {
+      "start": "2026-06-15",
+      "label": "落叶逐火·复刻"
+    },
+    {
+      "start": "2026-06-26",
+      "label": "危机合约·涤墨作战"
+    },
+    {
+      "start": "2026-07-03",
+      "label": "魔法与友谊"
+    },
+    {
+      "start": "2026-07-10",
+      "label": "丛林症结"
+    },
+    {
+      "start": "2026-07-17",
+      "label": "沉沦者的黑流树海"
+    },
+    {
+      "start": "2026-07-20",
+      "label": "红丝绒·复刻"
+    },
+    {
+      "start": "2026-08-01",
+      "label": "夏日嘉年华·直到大地变成一颗酸橙"
+    },
+    {
+      "start": "2026-08-22",
+      "label": "墟·复刻"
+    },
+    {
+      "start": "2026-09-04",
+      "label": "月行水上"
+    },
+    {
+      "start": "2026-09-20",
+      "label": "逐影集趣"
+    },
+    {
+      "start": "2026-09-29",
+      "label": "矢量突破·拟生态"
+    },
+    {
+      "start": "2026-10-09",
+      "label": "昨日海"
+    },
+    {
+      "start": "2026-10-16",
+      "label": "恒远津梁"
+    },
+    {
+      "start": "2026-10-24",
+      "label": "感谢庆典前瞻"
+    },
+    {
+      "start": "2026-11-01",
+      "label": "时间啊，向前！ · 感谢庆典"
+    },
+    {
+      "start": "2026-11-22",
+      "label": "雪山降临1101·复刻"
+    },
     {
       "start": "2026-12-02",
       "label": "星星不愿入睡"
@@ -28,6 +152,10 @@ const calendarData = {
     {
       "start": "2027-01-05",
       "label": "再造霸迩萨 / 后续预告"
+    },
+    {
+      "start": "2027-02-01",
+      "label": "后续已公布长期期限（非版本区间）"
     }
   ],
   "events": [
@@ -381,26 +509,35 @@ const calendarData = {
     {
       "id": "standard-rotate",
       "category": 1,
-      "title": "常驻标准寻访更新",
+      "title": "标准寻访 #201 · 赫德雷 / 白铁",
       "start": "2026-12-31T04:00",
-      "end": null,
-      "summary": "常驻标准寻访更新；具体UP与结束时间以游戏内公告为准。",
+      "end": "2027-01-14T03:59",
+      "summary": "六星：赫德雷 / 白铁；五星：特克诺 / 折桠 / 风絮。",
       "source": "https://ak.hypergryph.com/news/6237",
       "checklist": false,
-      "note": "仅记录开启节点。",
-      "shortTitle": "标准寻访更新"
+      "note": "官方更新公告与 PRTS 卡池档案交叉核对。",
+      "sourceLabel": "官方更新公告",
+      "link": "https://prts.wiki/w/%E5%AF%BB%E8%AE%BF%E6%A8%A1%E6%8B%9F/%E5%B9%B2%E5%91%98%E8%BD%AE%E6%8D%A2%E5%8D%A1%E6%B1%A0201",
+      "linkLabel": "PRTS 卡池档案",
+      "art": "y26-3371d71bb5016e",
+      "artSource": "https://media.prts.wiki/thumb/8/8d/%E5%B9%B2%E5%91%98%E8%BD%AE%E6%8D%A2%E5%8D%A1%E6%B1%A0201.png/400px-%E5%B9%B2%E5%91%98%E8%BD%AE%E6%8D%A2%E5%8D%A1%E6%B1%A0201.png?v=ilrrutno9j0ndhn0z349m7160pfgxft",
+      "artLabel": "对应卡池原图 · PRTS"
     },
     {
       "id": "cert-rotate",
       "category": 2,
-      "title": "高级凭证区 · 赫德雷 / 特克诺",
+      "title": "高级凭证区 #201 · 赫德雷 / 特克诺",
       "start": "2026-12-31T04:00",
-      "end": null,
+      "end": "2027-01-14T03:59",
       "summary": "高级凭证区可兑换赫德雷、特克诺。",
       "source": "https://ak.hypergryph.com/news/6237",
       "checklist": false,
-      "note": "仅记录开始，结束日期待核实。",
-      "shortTitle": "凭证区更新"
+      "note": "兑换期限与本期标准寻访一致，PRTS 卡池档案交叉核对。",
+      "link": "https://prts.wiki/w/%E5%AF%BB%E8%AE%BF%E6%A8%A1%E6%8B%9F/%E5%B9%B2%E5%91%98%E8%BD%AE%E6%8D%A2%E5%8D%A1%E6%B1%A0201",
+      "linkLabel": "PRTS 卡池档案",
+      "art": "y26-3371d71bb5016e",
+      "artSource": "https://media.prts.wiki/thumb/8/8d/%E5%B9%B2%E5%91%98%E8%BD%AE%E6%8D%A2%E5%8D%A1%E6%B1%A0201.png/400px-%E5%B9%B2%E5%91%98%E8%BD%AE%E6%8D%A2%E5%8D%A1%E6%B1%A0201.png?v=ilrrutno9j0ndhn0z349m7160pfgxft",
+      "artLabel": "关联卡池图 · PRTS"
     },
     {
       "id": "rogue-month",
