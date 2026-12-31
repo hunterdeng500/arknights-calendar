@@ -1,0 +1,685 @@
+"use strict";
+const $ = (s) => document.querySelector(s),
+  $$ = (s) => Array.from(document.querySelectorAll(s));
+const paths = {
+  time: "M3 4v16h18 M7 7h10 M11 12h10 M7 17h7",
+  list: "M3 6l2 2 4-5M12 6h9M3 13l2 2 4-5m3 3h9M4 20h4m4 0h9",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
+  save: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+  help: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 0-1 2m0 3h.01",
+  calendar: "M4 5h16v16H4zM4 10h16M8 3v4m8-4v4",
+  prev: "M15 6l-6 6 6 6",
+  next: "M9 6l6 6-6 6",
+  down: "M6 9l6 6 6-6",
+  x: "M6 6l12 12M6 18 18 6",
+  aim: "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M12 2v5m0 10v5M2 12h5m10 0h5M12 12h.01",
+  drag: "M2 12h20M6 8l-4 4 4 4m12-8 4 4-4 4",
+  ok: "M5 12l5 5L20 6",
+  unit: "M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z M19 2v5m-2.5-2.5h5",
+  weapon: "M8 12 18 2h4v4L12 16M5 10l9 9M9 15l-6 6M3 18l3 3",
+  gift: "M3 8h18v5H3zM5 13v8h14v-8M12 8v13M12 8C0 8 6-4 12 8c12 0 6-12 0 0",
+  game: "M3 8l6-4 6 4 6-4v13l-6 4-6-4-6 4zM9 4v13M15 8v13",
+  collab: "M3 10v5h5l11 5V4L8 10H3zm3 5 2 6h3l-2-6m13-5v4",
+};
+const icon = (id) =>
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' +
+  paths[id] +
+  '"/></svg>';
+$$("[data-i]").forEach((el) => (el.innerHTML = icon(el.dataset.i)));
+const sc = $("#scroller"),
+  slider = $("#range"),
+  dialog = $("#dialog"),
+  inside = $("#inside"),
+  board = $("#board"),
+  list = $("#checklist");
+// Single source of truth: data.js; dates are China server civil time.
+const DAY = 86400000;
+const parseDate = value => Date.parse(value.length === 10 ? value + "T00:00:00Z" : value + "Z");
+const epoch = parseDate(calendarData.rangeStart);
+const dayCount = Math.round((parseDate(calendarData.rangeEnd) - epoch) / DAY) + 1;
+const dateIndex = value => (parseDate(value) - epoch) / DAY;
+const days = Array.from({length:dayCount},(_,i)=>new Date(epoch+i*DAY));
+const nowCN = Date.now() + 8 * 3600000;
+const indexToday = Math.floor((nowCN - epoch) / DAY);
+const startIndex = Math.max(0, Math.min(dayCount-1,indexToday-1));
+const historyVersions = calendarData.versions;
+const versionDays = new Set(historyVersions.map(v=>Math.floor(dateIndex(v.start))));
+const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dateLabel = x => x ? x.replace("T"," ") : "";
+const events = calendarData.events.map(e=>{
+  const expired = e.end ? nowCN >= parseDate(e.end)+60000 : !!e.start && nowCN >= parseDate(e.start)+DAY;
+  const checkable = !expired && e.checklist && !!e.end;
+  return {...e,rawTitle:e.title,title:escapeHtml(e.title),a:escapeHtml(e.summary),b:escapeHtml(e.note||""),
+    date:escapeHtml(e.window || (dateLabel(e.start)+(e.end?" — "+dateLabel(e.end):" · 仅开启节点"))),
+    archive:expired,checkable,noArt:!e.art,links:[["官方公告",e.source],...(e.link?[["活动入口",e.link]]:[])]};
+});
+const historyArt = Object.fromEntries(events.filter(e=>e.art).map(e=>[e.id,{file:e.art,source:e.artSource,kind:e.artLabel}]));
+const currentEvents = events.filter(e=>e.checkable);
+const root = document.documentElement, db=Object.fromEntries(events.map(e=>[e.id,e]));
+const names = ["全部","寻访","兑换","福利","玩法","时装/其他"];
+const ikey = ["","unit","gift","gift","game","collab"];
+const palettes = {
+ red:["#891424","#ffb7b9"],wine:["#6f1021","#ffc6af"],green:["#07544f","#a2f4c7"],
+ amber:["#90501c","#ffe568"],blue:["#174b92","#b9e4ff"],night:["#283446","#bbd4ff"],
+ violet:["#4a3368","#ebc4ff"],gold:["#745124","#ffe083"],cyan:["#075974","#77eff9"]
+};
+const categoryColors={1:"red",2:"cyan",3:"gold",4:"blue",5:"violet"};
+const tracks=[null,[],[],[],[],[]];
+const visualBand=raw=>raw;
+const shortDate=x=>x.slice(5).replace("T"," ").replace("-",".");
+for (const e of events.filter(e=>e.start).sort((a,b)=>parseDate(a.start)-parseDate(b.start))) {
+ const start=dateIndex(e.start), left=e.end?start-1:Math.floor(start)-1;
+ const right=e.end?Math.min(dayCount,dateIndex(e.end)+1/1440)-1:Math.floor(start);
+ const sub=escapeHtml(shortDate(e.start)+(e.end?" — "+shortDate(e.end):" · 开启"));
+ const b=[e.id,left,right,escapeHtml(e.shortTitle)||e.title,sub,categoryColors[e.category],e.end?"":"开启",e.art,e.end?undefined:1];
+ const rows=tracks[e.category];
+ let row=rows.find(r=>r.every(o=>b[2]<=o[1]||b[1]>=o[2]));
+ if(!row){row=[];rows.push(row)}
+ row.push(b);
+}
+for(const rows of tracks.slice(1))if(!rows.length)rows.push([]);
+const matches=(e,g)=>!g||e.category===g;
+const pendingEvents=events.filter(e=>!e.start);
+const hero=calendarData.hero;
+$("#heroTitle").textContent=hero.title;
+$("#heroTag").textContent=hero.tag;
+$("#heroSubtitle").textContent=hero.subtitle;
+$("#heroStart").textContent=hero.start.replace("T"," ").replaceAll("-",".");
+$("#heroStart").dateTime=hero.start+"+08:00";
+$("#coverageStart").textContent=calendarData.rangeStart.replaceAll("-",".");
+$("#coverageEnd").textContent=calendarData.rangeEnd.replaceAll("-",".");
+$("#heroArt").src="art/"+hero.art+".webp";
+$("#heroSource").href=hero.source;
+$("#updated").textContent=calendarData.updated;
+root.style.setProperty("--days", String(dayCount));
+let active = 0,
+  checking = false,
+  space = 1,
+  step = 76,
+  saved = startIndex,
+  completed = new Set(),
+  storageOk = true;
+const storeKey = "arknights-calendar-checks-v1";
+try {
+  completed = new Set(
+    JSON.parse(localStorage.getItem(storeKey) || "[]").filter((id) => db[id] && db[id].checkable),
+  );
+} catch {
+  storageOk = false;
+}
+const fmt = (i) => {
+  const d = days[i];
+  return String(d.getUTCMonth() + 1).padStart(2, "0") + "." + String(d.getUTCDate()).padStart(2, "0");
+};
+const classDay = (i) =>
+  (i === indexToday ? " current" : "") +
+  (versionDays.has(i) ? " versionBoundary" : "") +
+  ([0, 6].includes(days[i].getUTCDay()) ? " weekend" : "") +
+  (versionDays.has(i) ? " important" : "");
+// Also support the previously deployed HTML during a CDN cache transition.
+if (!$("#versions")) {
+  const strip = document.createElement("div");
+  strip.id = "versions";
+  strip.setAttribute("aria-label", "版本区间");
+  $("#dates").before(strip);
+}
+$("#versions").innerHTML = historyVersions.map((v, i) => {
+  const first = Math.floor(dateIndex(v.start));
+  const next = historyVersions[i + 1];
+  const duration = (next ? Math.floor(dateIndex(next.start)) : dayCount) - first;
+  return '<div class="versionSegment" style="--duration:' + duration +
+    '" title="' + escapeHtml(v.label) + '"><span>' + escapeHtml(v.label) + '</span></div>';
+}).join("");
+$("#dates").innerHTML = days
+  .map(
+    (d, i) =>
+      '<button class="date' +
+      classDay(i) +
+      '" data-day="' +
+      i +
+      '" aria-label="查看 ' +
+      fmt(i) +
+      ' 的活动"><b>' +
+      (i === 0 || d.getUTCDate() === 1 ? fmt(i) : fmt(i).slice(-2)) +
+      "</b><small>" +
+      (i === indexToday ? "今天" : "周" + "日一二三四五六"[d.getUTCDay()]) +
+      "</small></button>",
+  )
+  .join("");
+$("#filters").innerHTML = names
+  .map((n, i) => '<button data-g="' + i + '">' + n + "</button>")
+  .join("");
+// Leave distant banners unloaded until they approach the scrolling viewport.
+const artwork =
+  "IntersectionObserver" in window
+    ? new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries)
+            if (entry.isIntersecting) {
+              const img = entry.target;
+              img.src = img.dataset.src;
+              artwork.unobserve(img);
+            }
+        },
+        { rootMargin: "180px 210px" },
+      )
+    : null;
+function lazy(art) {
+  return 'src="art/' + art + '.webp"';
+}
+function watch() {
+  if (artwork)
+    $$("img[data-src]:not([src])").forEach((img) => artwork.observe(img));
+}
+function band(raw) {
+  const [id, start, end, title, sub, color, tag, defaultArt = id, mode] = visualBand(raw);
+  const info = historyArt[id], art = info?.file || defaultArt;
+  const hasArt = !!info;
+  let [c, a] = palettes[color];
+  return (
+    '<div class="band ' +
+    (mode ? "pin " : "") +
+    (db[id].archive ? "historical " : "") +
+    (info ? "hasArchiveArt " : "") +
+    (info?.kind === "版本示意配图" ? "versionArt " : "") +
+    (mode === 2 ? "flipped" : "") +
+    '" data-id="' +
+    id +
+    '" style="--l:' +
+    (start + 1) +
+    ";--n:" +
+    (end - start) +
+    ";--c:" +
+    c +
+    ";--accent:" +
+    a +
+    '"><div class="eventText"><b>' +
+    title +
+    (tag ? "<em>" + tag + "</em>" : "") +
+    "</b><small>" +
+    sub +
+    '</small></div>' +
+    (hasArt ? '<img class="art" alt="" loading="' +
+    "lazy" +
+    '" decoding="async" draggable="false" ' + lazy(art) + '>' : "") +
+    '<button data-open="' +
+    id +
+    '" aria-label="' +
+    db[id].title +
+    "，" +
+    sub +
+    '，查看详情"></button>' +
+    (!db[id].checkable ? "" : '<span class="finishMark">' + icon("ok") + '</span>') +
+    "</div>"
+  );
+}
+$("#lanes").innerHTML =
+  '<div class="grid">' +
+  days.map((_, i) => '<span class="' + classDay(i) + '"></span>').join("") +
+  "</div>" +
+  tracks
+    .slice(1)
+    .map(
+      (rows, i) =>
+        '<section class="lane" data-type="' +
+        (i + 1) +
+        '"><div class="cat"><i>' +
+        icon(ikey[i + 1]) +
+        "</i>" +
+        names[i + 1] +
+        '</div><div class="tracks">' +
+        rows
+          .map(
+            (row, ri) =>
+              '<div class="row' +
+              (ri > 1 ? " extra" : "") +
+              '" data-track="' + ri + '">' +
+              row.map(band).join("") +
+              "</div>",
+          )
+          .join("") +
+        "</div></section>",
+    )
+    .join("");
+const laneRows = $$(".lane").map((lane, i) => ({
+  rows: Array.from(lane.querySelectorAll(".row")),
+  data: tracks[i + 1]
+}));
+function renderCards(arr) {
+  return arr.length
+    ? '<div class="cards">' +
+        arr
+          .map(
+            (e) => !e.checkable
+              ? '<div class="itemline historicalCard" data-id="' + e.id +
+                '"><button class="listRow" data-open="' + e.id +
+                '">' + (historyArt[e.id] ? '<img loading="lazy" alt="" ' + lazy(historyArt[e.id].file) + '>' : '') + '<span><b>' + e.title + '</b><small>' + e.date +
+                '</small></span></button><span class="archiveBadge">' + (e.archive?'已结束':e.window?'待定':'信息') + '</span></div>'
+              : '<div class="itemline" data-id="' +
+              e.id +
+              '"><button class="listRow" data-open="' +
+              e.id +
+              '">' + (historyArt[e.id] ? '<img loading="lazy" alt="" ' + lazy(historyArt[e.id].file) + '>' : e.noArt ? '' : '<img loading="lazy" alt="" ' + lazy(e.id) + '>') +
+              "<span><b>" +
+              e.title +
+              "</b><small>" +
+              e.date +
+              '</small></span></button><label class="tick" title="标记已核对"><input type="checkbox" data-check="' +
+              e.id +
+              '" aria-label="已核对 ' +
+              e.title +
+              '"></label></div>',
+          )
+          .join("") +
+        "</div>"
+    : '<p class="empty">没有符合条件的活动</p>';
+}
+function updateChecks() {
+  watch();
+  $("#count").textContent = currentEvents.filter(e => completed.has(e.id)).length + "/" + currentEvents.length;
+  $$("[data-id]").forEach((el) =>
+    el.classList.toggle("done", completed.has(el.dataset.id)),
+  );
+  $$("[data-check]").forEach(
+    (el) => (el.checked = completed.has(el.dataset.check)),
+  );
+  let b = $("[data-toggle]");
+  if (b) {
+    let done = completed.has(b.dataset.toggle);
+    b.setAttribute("aria-pressed", done);
+    b.innerHTML = icon("ok") + (done ? "已核对 · 点击撤销" : "标记已核对");
+  }
+}
+function toggle(id) {
+  if(!db[id]?.checkable)return;
+  if (completed.has(id)) completed.delete(id);
+  else completed.add(id);
+  try {
+    localStorage.setItem(storeKey, JSON.stringify([...completed]));
+  } catch {
+    storageOk = false;
+  }
+  if (checking && $("#pending").checked) drawList();
+  updateChecks();
+  $("#status").textContent =
+    (completed.has(id) ? "已核对" : "已撤销") + db[id].title;
+}
+function drawList() {
+  let arr = currentEvents.filter(
+    (e) =>
+      matches(e, active) && (!$("#pending").checked || !completed.has(e.id)),
+  );
+  list.innerHTML =
+    "<h2>" +
+    names[active] +
+    "活动 · " +
+    arr.length +
+    "</h2>" +
+    renderCards(arr) +
+    '<p class="empty">' +
+    (storageOk
+      ? "核对记录保存在当前浏览器。"
+      : "当前浏览器无法保存记录，进度仅本次有效。") +
+    "</p>";
+  updateChecks();
+}
+function render() {
+  $$("#filters button").forEach((el, i) =>
+    el.setAttribute("aria-pressed", i === active),
+  );
+  $("#tasks").setAttribute("aria-pressed", checking);
+  $("#timeline").setAttribute("aria-pressed", !checking);
+  [board, $(".controls"), $("#calendarHead"), $(".positioner")].forEach(
+    (el) => (el.hidden = checking),
+  );
+  list.hidden = $(".remaining").hidden = !checking;
+  if (checking) {
+    drawList();
+    return;
+  }
+  $$(".lane").forEach(
+    (el) => (el.hidden = active !== 0 && +el.dataset.type !== active),
+  );
+  const more = pendingEvents.filter(e=>matches(e,active));
+  $("#unscheduled").innerHTML = more.length
+    ? "<h2>后续预告 · 日期待定</h2><p class='empty'>仅记录制作组公布的时间范围，正式公告发布后再补上准确日期。</p>" + renderCards(more)
+    : "";
+  $("#notes").innerHTML =
+    '<span>活动时段</span><span>仅标开启日或阶段</span><span>活动阶段标线 · 国服 UTC+8</span><span>收录范围不等于活动期限</span>';
+  updateChecks();
+  layout(saved);
+}
+function show(content) {
+  inside.innerHTML = '<div class="inner">' + content + "</div>";
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  updateChecks();
+}
+function detail(id, origin) {
+  const e=db[id];
+  if(!e)return;
+  const art=origin?.closest(".band")?.querySelector(".art");
+  const text=(e.archive?'<p class="archiveBadge">历史活动 · 已结束</p>':e.window?'<p class="archiveBadge">预计档期 · 正式日期待定</p>':'')+
+    '<div class="meta">'+icon("calendar")+e.date+'</div><h2 id="title">'+e.title+'</h2><p>'+e.a+'</p>'+
+    (e.b?'<p>'+e.b+'</p>':'')+'<div class="links">'+e.links.map(([label,url])=>'<a href="'+escapeHtml(url)+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(label)+'</a>').join("")+
+    '</div>'+(e.checkable?'<button class="do" data-toggle="'+e.id+'"></button>':'');
+  show(text);
+  const info = historyArt[id];
+  if (!info && (e.archive || e.noArt)) { $("#close").focus({ preventScroll: true }); return; }
+  const pic = new Image();
+  pic.className = "detailPic";
+  pic.alt = "";
+  pic.src = info ? "art/" + info.file + ".webp" : art?.dataset.src || art?.src || "art/" + id + ".webp";
+  if (info) {
+    const caption = document.createElement("div");
+    caption.className = "archiveArtCaption";
+    const link = document.createElement("a");
+    link.href = info.source;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = info.kind + " · 图片来源";
+    caption.append(link);
+    inside.prepend(pic, caption);
+  } else inside.prepend(pic);
+  $("#close").focus({ preventScroll: true });
+}
+function forDay(i) {
+  const ids = new Set();
+  tracks.slice(1).forEach((rows, k) => {
+    if (active && active !== k + 1) return;
+    for (const [id, start, end, , , , , , mode] of rows.flat()) {
+      if (
+        mode
+          ? mode === 2
+            ? i === end
+            : i === Math.floor(start) + 1
+          : i > start && i - 1 < end
+      )
+        ids.add(id);
+    }
+  });
+  show(
+    '<h2 id="title">' +
+      fmt(i) +
+      " · " +
+      names[active] +
+      "日程</h2><p>包含当日处于活动时段的项目和当日开启节点。仅预告起始日的活动不在后续日期重复列出。</p>" +
+      renderCards([...ids].map((id) => db[id])),
+  );
+}
+function search() {
+  show(
+    '<h2 id="title">搜索全部活动</h2><input type="search" aria-label="搜索活动" placeholder="查找干员、活动、时装或日期" id="query"><div id="results"></div>',
+  );
+  let input = $("#query");
+  input.oninput = () => {
+    let q = input.value.trim().toLowerCase();
+    $("#results").innerHTML = renderCards(
+      events.filter((e) =>
+        [e.title, e.a, e.b, e.date].join(" ").toLowerCase().includes(q),
+      ),
+    );
+    updateChecks();
+  };
+  input.oninput();
+  input.focus();
+}
+function view(on) {
+  if (!checking) saved = sc.scrollLeft / step;
+  checking = on;
+  render();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+function layout(index) {
+  if (checking || !sc.clientWidth) return;
+  space = sc.clientWidth - $(".corner").offsetWidth;
+  const mobile = window.innerWidth < 741;
+  let ideal = (mobile ? [58, 49, 84] : [77, 54, 106])[+$("#zoom").value || 0];
+  step = Math.max(ideal, Math.ceil(space / 33));
+  root.style.setProperty("--day", step + "px");
+  root.style.setProperty("--space", space + "px");
+  root.style.setProperty(
+    "--thumb",
+    Math.min(100, (100 * space) / (dayCount * step)) + "%",
+  );
+  sc.scrollLeft = index * step;
+  sync();
+}
+const clip = $(".clip"),
+  prev = $("#prev"),
+  next = $("#next"),
+  month = $("#month");
+let lastHeaderX = 0;
+function sync() {
+  if (checking) return;
+  let x = sc.scrollLeft,
+    max = Math.max(0, dayCount * step - space);
+  saved = x / step;
+  clip.scrollLeft = x;
+  lastHeaderX = clip.scrollLeft;
+  slider.value = max > 0 ? (1000 * x) / max : 0;
+  let left = Math.max(0, Math.min(dayCount - 1, Math.floor(saved + 0.001))),
+    right = Math.max(left, Math.min(dayCount - 1, Math.ceil((x + space) / step) - 1));
+  let m = (days[left].getUTCMonth() + 1) + " 月";
+  month.title = days[left].getUTCFullYear() + "年" + m;
+  if (month.textContent !== m) month.textContent = m;
+  let label = fmt(left) + " 至 " + fmt(right);
+  if (slider.getAttribute("aria-valuetext") !== label)
+    slider.setAttribute("aria-valuetext", label);
+  if (prev.disabled !== x < 1) prev.disabled = x < 1;
+  if (next.disabled !== x >= max - 1) next.disabled = x >= max - 1;
+  // Do not reserve space for archival rows whose events are outside the viewport.
+  // Each category keeps at least one row so the category rail never disappears.
+  for (const lane of laneRows) {
+    const shown = lane.data.map(row => row.some(b => b[1] + 1 < right + 2 && b[2] + 1 > left - 1));
+    if (!shown.some(Boolean)) shown[0] = true;
+    lane.rows.forEach((row, i) => { if (row.hidden === shown[i]) row.hidden = !shown[i]; });
+  }
+}
+function scroll(x, instant = false) {
+  const max = Math.max(0, dayCount * step - space);
+  const left = Math.max(0, Math.min(max, x));
+  sc.scrollTo({
+    left,
+    behavior: instant || matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "instant"
+      : "smooth",
+  });
+  if (instant) sync();
+}
+// Jump directly instead of animating across hundreds of dates. The visible row
+// count changes by version; an interrupted smooth scroll can otherwise stop early.
+function jumpToDay(value) {
+  const i = +value;
+  if (!Number.isInteger(i) || i < 0 || i >= dayCount) return;
+  $$(".selectedDay").forEach(el => el.classList.remove("selectedDay"));
+  const target = $('[data-day="' + i + '"]');
+  target.classList.add("selectedDay");
+  $(".grid").children[i].classList.add("selectedDay");
+  // Closing a modal restores focus to the opener; scroll only after this is done.
+  dialog.close();
+  scroll(i * step, true);
+  $("#status").textContent = "已定位到 " + days[i].toISOString().slice(0,10);
+}
+const turn = (dir) =>
+  scroll(
+    sc.scrollLeft + dir * step * Math.max(1, Math.floor(space / step) - 1),
+  );
+sc.addEventListener("scroll", sync, { passive: true });
+// The header is a native horizontal scroll surface too (touch and trackpads).
+// Ignore scroll events generated by sync() so they never interrupt an arrow jump.
+clip.addEventListener("scroll", () => {
+  if (checking || Math.abs(clip.scrollLeft - lastHeaderX) < 0.5) return;
+  sc.scrollTo({ left: clip.scrollLeft, behavior: "instant" });
+  sync();
+}, { passive: true });
+slider.oninput = () => {
+  scroll((Math.max(0, dayCount * step - space) * slider.value) / 1000, true);
+};
+prev.onclick = () => turn(-1);
+next.onclick = () => turn(1);
+$("#zoom").onchange = () => layout(saved);
+$("#jump").onclick = () =>
+  show(
+    '<h2 id="title">跳转到日期</h2><div class="shortcuts">' +
+      [
+        ...historyVersions.map(v => [Math.floor(dateIndex(v.start)), v.label]),
+      ]
+        .map(([i, s]) => '<button data-jump="' + i + '">' + s + "</button>")
+        .join("") +
+      '</div><div class="calendarPicker">' +
+      days
+        .map(
+          (d, i) =>
+            '<button class="' +
+            classDay(i) +
+            '" data-jump="' +
+            i +
+            '">' +
+            String(d.getUTCFullYear()).slice(-2) + "." + fmt(i) +
+            "</button>",
+        )
+        .join("") +
+      "</div>",
+  );
+$("#today").onclick = () => {
+  $$(".selectedDay").forEach((el) => el.classList.remove("selectedDay"));
+  scroll(Math.max(0, indexToday - 1) * step, true);
+};
+if (indexToday < 0 || indexToday >= dayCount) {
+  $("#today span").textContent = "版本日";
+  $("#today").onclick = () => scroll(Math.max(0,Math.min(dayCount-1,dateIndex(hero.start))) * step, true);
+}
+$("#timeline").onclick = () => view(false);
+$("#tasks").onclick = () => view(true);
+$("#pending").onchange = drawList;
+$("#find").onclick = search;
+$("#help").onclick = () =>
+  show(
+    '<h2 id="title">使用日历</h2><p>拖动日期栏、版本栏或下方活动时间轴，也可滑动触控板或使用上方滑轨翻阅。点击日期查看当天项目，点色条查奖励和官方链接。首版收录近期国服活动，后续逐步补齐历史。点月份可按活动阶段跳转。仅公布档期的项目列于待定预告，不假设具体日期；已结束或仅作信息提示的项目不计入待办。明确至几点结束的活动按官方北京时间展示。</p><p>把焦点放到时间轴后，用左右方向键移动一天，Page Up 和 Page Down 翻页，Home 和 End 到达两端。按 / 搜索，Esc 关闭弹窗。</p><p>清单只保存在当前浏览器。点击右上角“下载月图”可保存从今天起未来 30 天的 PNG 时间轴（最多 30 天，末尾不足按实际天数导出，不受当前筛选影响）。国服时间为 UTC+8，资料为非官方整理，请以游戏内及官方公告为准。</p>',
+  );
+$("#back").onclick = () => window.scrollTo(0, 0);
+$("#close").onclick = () => dialog.close();
+dialog.addEventListener("click", (e) => {
+  if (e.target === dialog) {
+    let r = dialog.getBoundingClientRect();
+    if (
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
+    )
+      dialog.close();
+  }
+});
+let drag = null,
+  suppress = false;
+for (const area of [sc, clip])
+  area.addEventListener("pointerdown", (e) => {
+    if (
+      e.pointerType !== "mouse" ||
+      e.button !== 0 ||
+      (area === sc &&
+        e.clientY >= sc.getBoundingClientRect().top + sc.clientHeight)
+    )
+      return;
+    suppress = false;
+    drag = { id: e.pointerId, x: e.clientX, start: sc.scrollLeft, area };
+  });
+window.addEventListener("pointermove", (e) => {
+  if (!drag || drag.id !== e.pointerId) return;
+  const delta = e.clientX - drag.x;
+  if (!suppress && Math.abs(delta) < 5) return;
+  if (!suppress) {
+    drag.area.setPointerCapture(e.pointerId);
+    drag.area.classList.add("drag");
+    suppress = true;
+  }
+  e.preventDefault();
+  scroll(drag.start - delta, true);
+});
+function stopDrag() {
+  drag = null;
+  sc.classList.remove("drag");
+  clip.classList.remove("drag");
+  setTimeout(() => (suppress = false), 0);
+}
+for (let type of ["pointerup", "pointercancel", "blur"])
+  window.addEventListener(type, stopDrag);
+document.addEventListener("click", (e) => {
+  if (suppress) return;
+  let b = e.target.closest("button");
+  if (!b) return;
+  let d = b.dataset;
+  if (d.jump !== undefined) {
+    jumpToDay(d.jump);
+    return;
+  }
+  if (d.open) detail(d.open, b);
+  if (d.day !== undefined) forDay(+d.day);
+  if (d.toggle) toggle(d.toggle);
+  if (d.g !== undefined) {
+    active = +d.g;
+    render();
+    const y = $("#tools").getBoundingClientRect().top;
+    if (y === 0)
+      window.scrollTo(
+        0,
+        $(".hero").getBoundingClientRect().bottom + window.scrollY,
+      );
+  }
+});
+window.addEventListener("storage", (e) => {
+  if (e.key !== storeKey) return;
+  try {
+    completed = new Set(JSON.parse(e.newValue || "[]").filter((id) => db[id] && db[id].checkable));
+    if (checking) drawList();
+    updateChecks();
+  } catch {}
+});
+document.addEventListener("change", (e) => {
+  if (e.target.dataset.check) toggle(e.target.dataset.check);
+});
+document.addEventListener("keydown", (e) => {
+  if (dialog.open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "/") {
+    e.preventDefault();
+    search();
+    return;
+  }
+  if (checking || !sc.contains(e.target)) return;
+  const x = sc.scrollLeft;
+  let pos = {
+    ArrowLeft: x - step,
+    ArrowRight: x + step,
+    PageUp: x - space + step,
+    PageDown: x + space - step,
+    Home: 0,
+    End: dayCount * step,
+  }[e.key];
+  if (pos !== undefined) {
+    e.preventDefault();
+    scroll(pos);
+  }
+});
+$("#dates").addEventListener("focusin", (e) => {
+  if (
+    e.target.matches(":focus-visible") &&
+    e.target.dataset.day !== undefined
+  ) {
+    let x = +e.target.dataset.day * step;
+    if (x < sc.scrollLeft || x + step > sc.scrollLeft + space)
+      sc.scrollLeft = x;
+    sync();
+  }
+});
+let measuredWidth = 0;
+new ResizeObserver(() => {
+  if (checking || !sc.clientWidth) return;
+  // Row counts vary while scrolling; a height-only change is not a resize of
+  // the timeline viewport and must never reset or interrupt its scroll position.
+  if (sc.clientWidth === measuredWidth) return;
+  measuredWidth = sc.clientWidth;
+  layout(saved);
+}).observe(sc);
+render();
