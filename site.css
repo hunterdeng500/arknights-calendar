@@ -1685,3 +1685,11 @@ body:has(dialog[open]) {
  nav{gap:10px}
  .actions{gap:4px}
 }
+
+/* Virtual window: full logical width, only nearby date cells and event bands mounted. */
+#dates { position:relative;display:block;width:calc(var(--days) * var(--day));height:68px; }
+#dates .date { position:absolute;left:calc(var(--i) * var(--day));top:0; }
+.grid { display:block; }
+.grid span {position:absolute;left:calc(var(--i) * var(--day));top:0;bottom:0;}
+@media(max-width:740px){#dates{height:57px}}
+.moreResults {display:block;margin:12px auto;padding:10px 20px;border:1px solid var(--line);border-radius:6px;background:#fff;}

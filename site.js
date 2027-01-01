@@ -88,6 +88,14 @@ $("#heroStart").textContent=hero.start.replace("T"," ").replaceAll("-",".");
 $("#heroStart").dateTime=hero.start+"+08:00";
 $("#coverageStart").textContent=calendarData.rangeStart.replaceAll("-",".");
 $("#coverageEnd").textContent=calendarData.rangeEnd.replaceAll("-",".");
+const mobileArtwork=()=>matchMedia("(max-width:740px)").matches;
+const mobileThumbs=new Set(["0782-0","0782-1","0782-2","2804-1","2804-2","2804-3","2804-4","3025-0","4912-0","4912-1","4912-2","4912-3","4913-0","4913-1","4913-11","4913-2","4913-4","4913-7","5192-0","5192-1","5192-10","5192-2","5192-3","5192-4","5192-5","5192-6","5192-7","5192-8","5192-9","7359-0","7359-1","7359-2","7359-3","7359-4","7359-5"]);
+const mobileAtlasSheets=new Set(["archive-2026/atlas-001","archive-2026/atlas-002","archive-2026/atlas-003","archive-2026/atlas-004","archive-2026/atlas-005","archive-2026/atlas-006","archive-2026/atlas-007","archive-2026/atlas-008","archive-2026/atlas-009","archive-2026/atlas-010","archive-2026/atlas-011","archive-2026/atlas-012","archive-2026/atlas-013","archive-2026/atlas-014","archive-2026/atlas-015","archive-2026/atlas-016","archive-2026/atlas-017","archive-2026/atlas-018","archive-2026/atlas-019","archive-2026/atlas-020","archive-2026/atlas-021","archive-2026/atlas-022","archive-2026/atlas-023","archive-2026/atlas-024","archive-2026/atlas-025","archive-2026/atlas-026","archive-2026/atlas-027","archive-2026/atlas-028","archive-2026/atlas-029","archive-2026/atlas-030","archive-2026/atlas-031","archive-2026/atlas-032","archive-2026/atlas-033","archive-2026/atlas-034","archive-2026/atlas-035","archive-2026/atlas-036","archive-2026/atlas-037","archive-2026/atlas-038","archive-2026/atlas-039","archive-2026/atlas-040","archive-2026/atlas-041","archive-2026/atlas-042","archive-2026/atlas-043"]);
+const heroSource=$("#heroMobile");
+if(heroSource){
+  if(mobileThumbs.has(hero.art))heroSource.srcset="art/thumbs/"+hero.art+".webp";
+  else heroSource.removeAttribute("srcset");
+}
 $("#heroArt").src="art/"+hero.art+".webp";
 $("#heroSource").href=hero.source;
 $("#updated").textContent=calendarData.updated;
@@ -130,57 +138,89 @@ $("#versions").innerHTML = historyVersions.map((v, i) => {
   return '<div class="versionSegment" style="--duration:' + duration +
     '" title="' + escapeHtml(v.label) + '"><span>' + escapeHtml(v.label) + '</span></div>';
 }).join("");
-$("#dates").innerHTML = days
-  .map(
-    (d, i) =>
-      '<button class="date' +
-      classDay(i) +
-      '" data-day="' +
-      i +
-      '" aria-label="查看 ' +
-      fmt(i) +
-      ' 的活动"><b>' +
-      (i === 0 || d.getUTCDate() === 1 ? fmt(i) : fmt(i).slice(-2)) +
-      "</b><small>" +
-      (i === indexToday ? "今天" : "周" + "日一二三四五六"[d.getUTCDay()]) +
-      "</small></button>",
-  )
-  .join("");
+const datesEl = $("#dates");
+const dateHTML = (i) => {
+  const d=days[i];
+  return '<button class="date'+classDay(i)+'" data-day="'+i+
+    '" style="--i:'+i+'" aria-label="查看 '+fmt(i)+' 的活动"><b>'+
+    (i===0||d.getUTCDate()===1?fmt(i):fmt(i).slice(-2))+'</b><small>'+
+    (i===indexToday?"今天":"周"+"日一二三四五六"[d.getUTCDay()])+'</small></button>';
+};
 $("#filters").innerHTML = names
   .map((n, i) => '<button data-g="' + i + '">' + n + "</button>")
   .join("");
 // Decode a shared atlas only when one of its historical images enters the viewport.
+// Only mount artwork near the visible viewport; retain a bounded decoded atlas cache.
 const atlasPromises=new Map(), cropPromises=new Map();
+const cropLimit=100, atlasLimit=12;
 function archivedArt(key) {
   const region=archiveArt2026[key];
   if(!region) return Promise.resolve("art/"+key+".webp");
-  if(cropPromises.has(key)) return cropPromises.get(key);
+  if(cropPromises.has(key)) {
+    const hit=cropPromises.get(key);cropPromises.delete(key);cropPromises.set(key,hit);
+    return hit;
+  }
   const [sheet,x,y,w,h]=region;
   if(!atlasPromises.has(sheet)){
     atlasPromises.set(sheet,new Promise((resolve,reject)=>{
-      const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>reject(new Error("图集加载失败"));im.src="art/"+sheet+".webp";
+      const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>{atlasPromises.delete(sheet);reject(new Error("图集加载失败"));};im.src="art/"+sheet+".webp";
     }));
+    if(atlasPromises.size>atlasLimit)atlasPromises.delete(atlasPromises.keys().next().value);
   }
   const result=atlasPromises.get(sheet).then(im=>new Promise((resolve,reject)=>{
     const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
     canvas.getContext("2d").drawImage(im,x,y,w,h,0,0,w,h);
-    canvas.toBlob(blob=>blob?resolve(URL.createObjectURL(blob)):reject(new Error("图片裁切失败")),"image/webp",.85);
-  }));
-  cropPromises.set(key,result);return result;
+    canvas.toBlob(blob=>blob?resolve(blob):reject(new Error("图片裁切失败")),"image/webp",.85);
+  })).catch(err=>{cropPromises.delete(key);throw err;});
+  cropPromises.set(key,result);
+  if(cropPromises.size>cropLimit)cropPromises.delete(cropPromises.keys().next().value);
+  // Blob cache owns the bytes, each mounted image owns its URL.
+  return result;
 }
-function loadArchiveImage(img) {
+function setArtwork(img,key) {
+  archivedArt(key).then(value=>{
+    if(!img.isConnected)return;
+    if(typeof value==="string"){img.src=value;return;}
+    const url=URL.createObjectURL(value);
+    img.addEventListener("load",()=>URL.revokeObjectURL(url),{once:true});
+    img.addEventListener("error",()=>URL.revokeObjectURL(url),{once:true});
+    img.src=url;
+  }).catch(()=>{img.hidden=true;});
+}
+const atlasHeights=new Map();
+for(const [sheet,x,y,w,h] of Object.values(archiveArt2026)){
+  atlasHeights.set(sheet,Math.max(atlasHeights.get(sheet)||0,Math.ceil((y+h)/260)*260));
+}
+function loadArtwork(img) {
   if(img.dataset.loading||img.getAttribute("src"))return;
   img.dataset.loading="1";
-  archivedArt(img.dataset.atlas).then(url=>{img.src=url;}).catch(()=>{img.hidden=true;});
+  if(img.namespaceURI==="http://www.w3.org/2000/svg"){
+    const sheet=archiveArt2026[img.dataset.art][0];
+    const url=mobileArtwork()&&mobileAtlasSheets.has(sheet)?"art/archive-2026/thumbs/"+sheet.split("/").pop()+".webp":"art/"+sheet+".webp";
+    img.firstElementChild.setAttribute("href",url);
+  }else if(img.classList.contains("art")&&mobileArtwork()&&mobileThumbs.has(img.dataset.art)){
+    img.src="art/thumbs/"+img.dataset.art+".webp";
+  }else setArtwork(img,img.dataset.art);
+}
+function bandArt(art) {
+  const region=archiveArt2026[art];
+  if(!region)return '<img class="art" alt="" loading="lazy" decoding="async" draggable="false" '+lazy(art)+'>';
+  // Native SVG viewBox crops the shared image without decoding, drawing and
+  // recompressing a separate bitmap on the scroll thread for each event.
+  const [sheet,x,y,w,h]=region;
+  return '<svg class="art" aria-hidden="true" viewBox="'+[x,y,w,h].join(" ")+'" preserveAspectRatio="xMidYMid slice" '+lazy(art)+'><image width="960" height="'+atlasHeights.get(sheet)+'"/></svg>';
 }
 const artwork="IntersectionObserver" in window
-  ? new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){loadArchiveImage(entry.target);artwork.unobserve(entry.target);}},
-  {rootMargin:"180px 210px"}) : null;
-function lazy(art) {
-  return archiveArt2026[art]?'data-atlas="'+art+'"':'src="art/'+art+'.webp"';
+  ? new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){loadArtwork(entry.target);artwork.unobserve(entry.target);}},
+  {rootMargin:"120px 140px"}) : null;
+function lazy(art) {return 'data-art="'+art+'"';}
+function watch(scope=document) {
+  scope.querySelectorAll("[data-art]:not([src]):not([data-loading]):not([data-observed])").forEach(img=>{
+    img.dataset.observed="1";artwork?artwork.observe(img):loadArtwork(img);
+  });
 }
-function watch() {
-  $$("img[data-atlas]:not([src]):not([data-loading])").forEach(img=>artwork?artwork.observe(img):loadArchiveImage(img));
+function unwatch(element) {
+  if(artwork)element.querySelectorAll("[data-art]").forEach(img=>artwork.unobserve(img));
 }
 function band(raw) {
   const [id, start, end, title, sub, color, tag, defaultArt = id, mode] = visualBand(raw);
@@ -210,9 +250,7 @@ function band(raw) {
     "</b><small>" +
     sub +
     '</small></div>' +
-    (hasArt ? '<img class="art" alt="" loading="' +
-    "lazy" +
-    '" decoding="async" draggable="false" ' + lazy(art) + '>' : "") +
+    (hasArt ? bandArt(art) : "") +
     '<button data-open="' +
     id +
     '" aria-label="' +
@@ -226,7 +264,7 @@ function band(raw) {
 }
 $("#lanes").innerHTML =
   '<div class="grid">' +
-  days.map((_, i) => '<span class="' + classDay(i) + '"></span>').join("") +
+  "" +
   "</div>" +
   tracks
     .slice(1)
@@ -245,7 +283,7 @@ $("#lanes").innerHTML =
               '<div class="row' +
               (ri > 1 ? " extra" : "") +
               '" data-track="' + ri + '">' +
-              row.map(band).join("") +
+              "" +
               "</div>",
           )
           .join("") +
@@ -256,6 +294,51 @@ const laneRows = $$(".lane").map((lane, i) => ({
   rows: Array.from(lane.querySelectorAll(".row")),
   data: tracks[i + 1]
 }));
+// Keep the full calendar in data, but mount only a buffered horizontal window.
+const gridEl=$(".grid"), dateNodes=new Map(), gridNodes=new Map();
+let selectedDay=-1, lastWindowStart=-1, lastWindowEnd=-1, lastVisibleLeft=-1, lastVisibleRight=-1;
+laneRows.forEach(lane=>lane.nodes=lane.rows.map(()=>new Map()));
+const bandBounds = b=>[b[1]+1,b[2]+1];
+function createNode(html) {
+  const t=document.createElement("template");t.innerHTML=html;return t.content.firstElementChild;
+}
+function updateRangeNodes(map,parent,from,to,html) {
+  for(const [i,node] of map)if((i<from||i>to)&&!node.contains(document.activeElement)){node.remove();map.delete(i);}
+  for(let i=from;i<=to;i++)if(!map.has(i)){
+    const node=createNode(html(i));
+    const next=[...map.keys()].filter(n=>n>i).sort((a,b)=>a-b)[0];
+    parent.insertBefore(node,map.get(next)||null);map.set(i,node);
+  }
+}
+function renderWindow(left,right,force=false) {
+  // Three-day overscan avoids flashing on fast touch scroll while bounding DOM.
+  const from=Math.max(0,left-2),to=Math.min(dayCount-1,right+2);
+  if(force||left!==lastVisibleLeft||right!==lastVisibleRight){
+    lastVisibleLeft=left;lastVisibleRight=right;
+    for(const lane of laneRows){
+      const shown=lane.data.map(row=>row.some(b=>b[1]+1<right+2&&b[2]+1>left-1));
+      if(!shown.some(Boolean))shown[0]=true;
+      lane.rows.forEach((row,i)=>{if(row.hidden===shown[i])row.hidden=!shown[i];});
+    }
+  }
+  if(!force&&lastWindowStart>=0&&left>=lastWindowStart+1&&right<=lastWindowEnd-1)return;
+  if(!force&&from===lastWindowStart&&to===lastWindowEnd)return;
+  lastWindowStart=from;lastWindowEnd=to;
+  updateRangeNodes(dateNodes,datesEl,from,to,dateHTML);
+  updateRangeNodes(gridNodes,gridEl,from,to,i=>'<span class="'+classDay(i)+'" style="--i:'+i+'"></span>');
+  dateNodes.forEach((n,i)=>n.classList.toggle("selectedDay",i===selectedDay));
+  gridNodes.forEach((n,i)=>n.classList.toggle("selectedDay",i===selectedDay));
+  for(const lane of laneRows){
+    lane.rows.forEach((row,index)=>{
+      const nodes=lane.nodes[index], wanted=lane.data[index].filter(b=>b[1]+1<to+1&&b[2]+1>from),ids=new Set(wanted.map(b=>b[0]));
+      for(const [id,node] of nodes)if(!ids.has(id)&&!node.contains(document.activeElement)){unwatch(node);node.remove();nodes.delete(id);}
+      for(const b of wanted)if(!nodes.has(b[0])){
+        const node=createNode(band(b));node.classList.toggle("done",completed.has(b[0]));
+        row.append(node);watch(node);nodes.set(b[0],node);
+      }
+    });
+  }
+}
 function renderCards(arr) {
   return arr.length
     ? '<div class="cards">' +
@@ -320,6 +403,7 @@ function drawList() {
     (e) =>
       matches(e, active) && (!$("#pending").checked || !completed.has(e.id)),
   );
+  unwatch(list);
   list.innerHTML =
     "<h2>" +
     names[active] +
@@ -352,6 +436,7 @@ function render() {
     (el) => (el.hidden = active !== 0 && +el.dataset.type !== active),
   );
   const more = pendingEvents.filter(e=>matches(e,active));
+  unwatch($("#unscheduled"));
   $("#unscheduled").innerHTML = more.length
     ? "<h2>后续预告 · 日期待定</h2><p class='empty'>仅记录制作组公布的时间范围，正式公告发布后再补上准确日期。</p>" + renderCards(more)
     : "";
@@ -361,6 +446,7 @@ function render() {
   layout(saved);
 }
 function show(content) {
+  unwatch(inside);
   inside.innerHTML = '<div class="inner">' + content + "</div>";
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
@@ -380,7 +466,7 @@ function detail(id, origin) {
   const pic = new Image();
   pic.className = "detailPic";
   pic.alt = "";
-  if(info) archivedArt(info.file).then(url=>{pic.src=url;}).catch(()=>{pic.hidden=true;});
+  if(info) setArtwork(pic,info.file);
   else pic.src=art?.src || "art/"+id+".webp";
   if (info) {
     const caption = document.createElement("div");
@@ -424,14 +510,21 @@ function search() {
     '<h2 id="title">搜索全部活动</h2><input type="search" aria-label="搜索活动" placeholder="查找干员、活动、时装或日期" id="query"><div id="results"></div>',
   );
   let input = $("#query");
-  input.oninput = () => {
-    let q = input.value.trim().toLowerCase();
-    $("#results").innerHTML = renderCards(
-      events.filter((e) =>
-        [e.title, e.a, e.b, e.date].join(" ").toLowerCase().includes(q),
-      ),
-    );
+  let found=[], displayed=0;
+  function more(reset=false){
+    const results=$("#results");if(!results)return;
+    if(reset){unwatch(results);results.innerHTML="";displayed=0;}
+    results.querySelector('[data-more-results]')?.remove();
+    const batch=found.slice(displayed,displayed+40);displayed+=batch.length;
+    results.insertAdjacentHTML("beforeend",renderCards(batch));
+    if(displayed<found.length)results.insertAdjacentHTML("beforeend",'<button class="moreResults" data-more-results>继续显示（'+displayed+'/'+found.length+'）</button>');
     updateChecks();
+  }
+  $("#results").onclick=e=>{if(e.target.closest("[data-more-results]"))more();};
+  input.oninput=()=>{
+    const q=input.value.trim().toLowerCase();
+    found=events.filter(e=>[e.title,e.a,e.b,e.date].join(" ").toLowerCase().includes(q));
+    more(true);
   };
   input.oninput();
   input.focus();
@@ -444,7 +537,8 @@ function view(on) {
 }
 function layout(index) {
   if (checking || !sc.clientWidth) return;
-  space = sc.clientWidth - $(".corner").offsetWidth;
+  measuredWidth=sc.clientWidth;
+  space = measuredWidth - $(".corner").offsetWidth;
   const mobile = window.innerWidth < 741;
   let ideal = (mobile ? [58, 49, 84] : [77, 54, 106])[+$("#zoom").value || 0];
   step = Math.max(ideal, Math.ceil(space / 33));
@@ -455,40 +549,39 @@ function layout(index) {
     Math.min(100, (100 * space) / (dayCount * step)) + "%",
   );
   sc.scrollLeft = index * step;
-  sync();
+  sync(true);
 }
 const clip = $(".clip"),
   prev = $("#prev"),
   next = $("#next"),
   month = $("#month");
-let lastHeaderX = 0;
-function sync() {
-  if (checking) return;
-  let x = sc.scrollLeft,
-    max = Math.max(0, dayCount * step - space);
-  saved = x / step;
-  clip.scrollLeft = x;
-  lastHeaderX = clip.scrollLeft;
-  slider.value = max > 0 ? (1000 * x) / max : 0;
-  let left = Math.max(0, Math.min(dayCount - 1, Math.floor(saved + 0.001))),
-    right = Math.max(left, Math.min(dayCount - 1, Math.ceil((x + space) / step) - 1));
-  let m = (days[left].getUTCMonth() + 1) + " 月";
-  month.title = days[left].getUTCFullYear() + "年" + m;
-  if (month.textContent !== m) month.textContent = m;
-  let label = fmt(left) + " 至 " + fmt(right);
-  if (slider.getAttribute("aria-valuetext") !== label)
-    slider.setAttribute("aria-valuetext", label);
-  if (prev.disabled !== x < 1) prev.disabled = x < 1;
-  if (next.disabled !== x >= max - 1) next.disabled = x >= max - 1;
-  // Do not reserve space for archival rows whose events are outside the viewport.
-  // Each category keeps at least one row so the category rail never disappears.
-  for (const lane of laneRows) {
-    const shown = lane.data.map(row => row.some(b => b[1] + 1 < right + 2 && b[2] + 1 > left - 1));
-    if (!shown.some(Boolean)) shown[0] = true;
-    lane.rows.forEach((row, i) => { if (row.hidden === shown[i]) row.hidden = !shown[i]; });
-  }
+let lastHeaderX=0, lastBodyX=0, syncingFrame=0, scrollSource=sc;
+function sync(force=false,source=sc) {
+  if(checking)return;
+  const x=source.scrollLeft,max=Math.max(0,dayCount*step-space);
+  saved=x/step;
+  // Keep programmatic synchronization from feeding back into the native scrollers.
+  if(Math.abs(clip.scrollLeft-x)>.5)clip.scrollLeft=x;
+  if(Math.abs(sc.scrollLeft-x)>.5)sc.scrollLeft=x;
+  lastHeaderX=clip.scrollLeft;lastBodyX=sc.scrollLeft;
+  slider.value=max>0?(1000*x)/max:0;
+  const left=Math.max(0,Math.min(dayCount-1,Math.floor(saved+.001))),
+    right=Math.max(left,Math.min(dayCount-1,Math.ceil((x+space)/step)-1));
+  const m=(days[left].getUTCMonth()+1)+" 月";
+  if(month.textContent!==m)month.textContent=m;
+  const mt=days[left].getUTCFullYear()+"年"+m;if(month.title!==mt)month.title=mt;
+  const label=fmt(left)+" 至 "+fmt(right);
+  if(slider.getAttribute("aria-valuetext")!==label)slider.setAttribute("aria-valuetext",label);
+  if(prev.disabled!==(x<1))prev.disabled=x<1;
+  if(next.disabled!==(x>=max-1))next.disabled=x>=max-1;
+  renderWindow(left,right,force);
 }
-function scroll(x, instant = false) {
+function queueSync(source) {
+  scrollSource=source;
+  if(syncingFrame)return;
+  syncingFrame=requestAnimationFrame(()=>{syncingFrame=0;sync(false,scrollSource);});
+}
+function scroll(x, instant = false, defer = false) {
   const max = Math.max(0, dayCount * step - space);
   const left = Math.max(0, Math.min(max, x));
   sc.scrollTo({
@@ -497,17 +590,15 @@ function scroll(x, instant = false) {
       ? "instant"
       : "smooth",
   });
-  if (instant) sync();
+  if (instant) {if(defer)queueSync(sc);else {if(syncingFrame){cancelAnimationFrame(syncingFrame);syncingFrame=0;}sync();}}
 }
 // Jump directly instead of animating across hundreds of dates. The visible row
 // count changes by version; an interrupted smooth scroll can otherwise stop early.
 function jumpToDay(value) {
   const i = +value;
   if (!Number.isInteger(i) || i < 0 || i >= dayCount) return;
-  $$(".selectedDay").forEach(el => el.classList.remove("selectedDay"));
-  const target = $('[data-day="' + i + '"]');
-  target.classList.add("selectedDay");
-  $(".grid").children[i].classList.add("selectedDay");
+  selectedDay=i;
+  lastWindowStart=-1;
   // Closing a modal restores focus to the opener; scroll only after this is done.
   dialog.close();
   scroll(i * step, true);
@@ -517,14 +608,8 @@ const turn = (dir) =>
   scroll(
     sc.scrollLeft + dir * step * Math.max(1, Math.floor(space / step) - 1),
   );
-sc.addEventListener("scroll", sync, { passive: true });
-// The header is a native horizontal scroll surface too (touch and trackpads).
-// Ignore scroll events generated by sync() so they never interrupt an arrow jump.
-clip.addEventListener("scroll", () => {
-  if (checking || Math.abs(clip.scrollLeft - lastHeaderX) < 0.5) return;
-  sc.scrollTo({ left: clip.scrollLeft, behavior: "instant" });
-  sync();
-}, { passive: true });
+sc.addEventListener("scroll",()=>{if(!checking&&Math.abs(sc.scrollLeft-lastBodyX)>.5)queueSync(sc);},{passive:true});
+clip.addEventListener("scroll",()=>{if(!checking&&Math.abs(clip.scrollLeft-lastHeaderX)>.5)queueSync(clip);},{passive:true});
 slider.oninput = () => {
   scroll((Math.max(0, dayCount * step - space) * slider.value) / 1000, true);
 };
@@ -555,7 +640,7 @@ $("#jump").onclick = () =>
       "</div>",
   );
 $("#today").onclick = () => {
-  $$(".selectedDay").forEach((el) => el.classList.remove("selectedDay"));
+  selectedDay=-1;lastWindowStart=-1;
   scroll(Math.max(0, indexToday - 1) * step, true);
 };
 if (indexToday < 0 || indexToday >= dayCount) {
@@ -608,7 +693,7 @@ window.addEventListener("pointermove", (e) => {
     suppress = true;
   }
   e.preventDefault();
-  scroll(drag.start - delta, true);
+  scroll(drag.start - delta, true, true);
 });
 function stopDrag() {
   drag = null;
