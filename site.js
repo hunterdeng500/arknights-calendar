@@ -334,7 +334,7 @@ function renderWindow(left,right,force=false) {
   }
 }
 const archiveYears=[2019,2020,2021,2022,2023,2024,2025],loadedYears=new Set(),yearPromises=new Map();
-const archiveRequestVersion="20270101-full";
+const archiveRequestVersion="20270101-poolfix";
 let archiveDirty=false,archiveRequestToken=0;
 function mergeArchive(data){
  for(const [key,region] of Object.entries(data.art||{})){
