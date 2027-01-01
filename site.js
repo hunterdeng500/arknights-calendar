@@ -32,7 +32,7 @@ const sc = $("#scroller"),
   inside = $("#inside"),
   board = $("#board"),
   list = $("#checklist");
-// Current data and 2026 quarterly archive share the same schema; dates are China civil time.
+// Current and on-demand historical archives use the same China civil time schema.
 const DAY = 86400000;
 const parseDate = value => Date.parse(value.length === 10 ? value + "T00:00:00Z" : value + "Z");
 const epoch = parseDate(calendarData.rangeStart);
@@ -46,13 +46,14 @@ const historyVersions = calendarData.versions;
 const versionDays = new Set(historyVersions.map(v=>Math.floor(dateIndex(v.start))));
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const dateLabel = x => x ? x.replace("T"," ") : "";
-const events = calendarData.events.map(e=>{
+function prepareEvent(e){
   const expired = e.end ? nowCN >= parseDate(e.end)+60000 : !!e.start && nowCN >= parseDate(e.start)+DAY;
   const checkable = !expired && e.checklist && !!e.end;
   return {...e,rawTitle:e.title,title:escapeHtml(e.title),a:escapeHtml(e.summary),b:escapeHtml(e.note||""),
     date:escapeHtml(e.window || (dateLabel(e.start)+(e.end?" — "+dateLabel(e.end):" · 仅开启节点"))),
     archive:expired,checkable,noArt:!e.art,links:[[e.sourceLabel||"官方公告",e.source],...(e.link?[[e.linkLabel||"活动入口",e.link]]:[])]};
-});
+}
+const events=calendarData.events.map(prepareEvent);
 const historyArt = Object.fromEntries(events.filter(e=>e.art).map(e=>[e.id,{file:e.art,source:e.artSource,kind:e.artLabel}]));
 const currentEvents = events.filter(e=>e.checkable);
 const root = document.documentElement, db=Object.fromEntries(events.map(e=>[e.id,e]));
@@ -67,17 +68,21 @@ const categoryColors={1:"red",2:"cyan",3:"gold",4:"blue",5:"violet"};
 const tracks=[null,[],[],[],[],[]];
 const visualBand=raw=>raw;
 const shortDate=x=>x.slice(5).replace("T"," ").replace("-",".");
-for (const e of events.filter(e=>e.start).sort((a,b)=>parseDate(a.start)-parseDate(b.start))) {
- const start=Math.max(0,dateIndex(e.start)), left=e.end?start-1:Math.floor(start)-1;
- const right=e.end?Math.min(dayCount,dateIndex(e.end)+1/1440)-1:Math.floor(start);
- const sub=escapeHtml(shortDate(e.start)+(e.end?" — "+shortDate(e.end):" · 开启"));
- const b=[e.id,left,right,escapeHtml(e.shortTitle)||e.title,sub,categoryColors[e.category],e.end?"":"开启",e.art,e.end?undefined:1];
- const rows=tracks[e.category];
- let row=rows.find(r=>r.every(o=>b[2]<=o[1]||b[1]>=o[2]));
- if(!row){row=[];rows.push(row)}
- row.push(b);
+function rebuildTracks(){
+ for(let i=1;i<tracks.length;i++)tracks[i]=[];
+ const ordered=events.filter(e=>e.start).map(e=>{
+  const start=Math.max(0,dateIndex(e.start)),left=e.end?start-1:Math.floor(start)-1;
+  const right=e.end?Math.min(dayCount,dateIndex(e.end)+1/1440)-1:Math.floor(start);
+  const sub=escapeHtml(shortDate(e.start)+(e.end?" — "+shortDate(e.end):" · 开启"));
+  return [e,[e.id,left,right,escapeHtml(e.shortTitle)||e.title,sub,categoryColors[e.category],e.end?"":"开启",e.art,e.end?undefined:1]];
+ }).sort((a,b)=>a[1][1]-b[1][1]||a[1][2]-b[1][2]);
+ for(const [e,b] of ordered){
+  const rows=tracks[e.category];let row=rows.find(r=>!r.length||b[1]>=r[r.length-1][2]);
+  if(!row){row=[];rows.push(row)}row.push(b);
+ }
+ for(const rows of tracks.slice(1))if(!rows.length)rows.push([]);
 }
-for(const rows of tracks.slice(1))if(!rows.length)rows.push([]);
+rebuildTracks();
 const matches=(e,g)=>!g||e.category===g;
 const pendingEvents=events.filter(e=>!e.start);
 const hero=calendarData.hero;
@@ -131,13 +136,19 @@ if (!$("#versions")) {
   strip.setAttribute("aria-label", "版本区间");
   $("#dates").before(strip);
 }
-$("#versions").innerHTML = historyVersions.map((v, i) => {
-  const first = Math.floor(dateIndex(v.start));
-  const next = historyVersions[i + 1];
-  const duration = (next ? Math.floor(dateIndex(next.start)) : dayCount) - first;
-  return '<div class="versionSegment" style="--duration:' + duration +
-    '" title="' + escapeHtml(v.label) + '"><span>' + escapeHtml(v.label) + '</span></div>';
-}).join("");
+const versionsEl=$("#versions"),versionNodes=new Map();
+const phaseRanges=historyVersions.map((v,i)=>{
+ const first=Math.floor(dateIndex(v.start)),next=historyVersions[i+1];
+ return {first,end:next?Math.floor(dateIndex(next.start)):dayCount,label:v.label,i};
+});
+function phaseHTML(p){
+ return '<div class="versionSegment '+(p.i%2?'phase-even':'')+(p.i===phaseRanges.length-1?' phase-last':'')+'" style="--i:'+p.first+';--duration:'+(p.end-p.first)+'" title="'+escapeHtml(p.label)+'"><span>'+escapeHtml(p.label)+'</span></div>';
+}
+function renderPhases(from,to){
+ const items=phaseRanges.filter(p=>p.first<=to&&p.end>from),wanted=new Set(items.map(p=>p.i));
+ for(const [i,n] of versionNodes)if(!wanted.has(i)){n.remove();versionNodes.delete(i);}
+ for(const p of items)if(!versionNodes.has(p.i)){const node=createNode(phaseHTML(p));versionsEl.append(node);versionNodes.set(p.i,node);}
+}
 const datesEl = $("#dates");
 const dateHTML = (i) => {
   const d=days[i];
@@ -188,8 +199,8 @@ function setArtwork(img,key) {
   }).catch(()=>{img.hidden=true;});
 }
 const atlasHeights=new Map();
-for(const [sheet,x,y,w,h] of Object.values(archiveArt2026)){
-  atlasHeights.set(sheet,Math.max(atlasHeights.get(sheet)||0,Math.ceil((y+h)/260)*260));
+for(const [sheet,x,y,w,h,fullH] of Object.values(archiveArt2026)){
+  atlasHeights.set(sheet,Math.max(atlasHeights.get(sheet)||0,fullH||Math.ceil((y+h)/260)*260));
 }
 function loadArtwork(img) {
   if(img.dataset.loading||img.getAttribute("src"))return;
@@ -262,42 +273,19 @@ function band(raw) {
     "</div>"
   );
 }
-$("#lanes").innerHTML =
-  '<div class="grid">' +
-  "" +
-  "</div>" +
-  tracks
-    .slice(1)
-    .map(
-      (rows, i) =>
-        '<section class="lane" data-type="' +
-        (i + 1) +
-        '"><div class="cat"><i>' +
-        icon(ikey[i + 1]) +
-        "</i>" +
-        names[i + 1] +
-        '</div><div class="tracks">' +
-        rows
-          .map(
-            (row, ri) =>
-              '<div class="row' +
-              (ri > 1 ? " extra" : "") +
-              '" data-track="' + ri + '">' +
-              "" +
-              "</div>",
-          )
-          .join("") +
-        "</div></section>",
-    )
-    .join("");
-const laneRows = $$(".lane").map((lane, i) => ({
-  rows: Array.from(lane.querySelectorAll(".row")),
-  data: tracks[i + 1]
-}));
-// Keep the full calendar in data, but mount only a buffered horizontal window.
-const gridEl=$(".grid"), dateNodes=new Map(), gridNodes=new Map();
-let selectedDay=-1, lastWindowStart=-1, lastWindowEnd=-1, lastVisibleLeft=-1, lastVisibleRight=-1;
-laneRows.forEach(lane=>lane.nodes=lane.rows.map(()=>new Map()));
+const lanesEl=$("#lanes"),dateNodes=new Map(),gridNodes=new Map();
+const gridEl=document.createElement("div");gridEl.className="grid";lanesEl.append(gridEl);
+let laneRows=[], selectedDay=-1, lastWindowStart=-1,lastWindowEnd=-1,lastVisibleLeft=-1,lastVisibleRight=-1;
+function rebuildLaneDOM(){
+ for(const lane of laneRows){for(const row of lane.rows)unwatch(row);lane.el.remove();}
+ const markup=tracks.slice(1).map((rows,i)=>
+  '<section class="lane" data-type="'+(i+1)+'"><div class="cat"><i>'+icon(ikey[i+1])+'</i>'+names[i+1]+
+  '</div><div class="tracks">'+rows.map((row,ri)=>'<div class="row'+(ri>1?' extra':'')+'" data-track="'+ri+'"></div>').join("")+'</div></section>').join("");
+ lanesEl.insertAdjacentHTML("beforeend",markup);
+ laneRows=$$(".lane").map((el,i)=>{const rows=Array.from(el.querySelectorAll(".row"));el.hidden=active!==0&&active!==i+1;return {el,rows,data:tracks[i+1],nodes:rows.map(()=>new Map())};});
+ lastWindowStart=lastWindowEnd=lastVisibleLeft=lastVisibleRight=-1;
+}
+rebuildLaneDOM();
 const bandBounds = b=>[b[1]+1,b[2]+1];
 function createNode(html) {
   const t=document.createElement("template");t.innerHTML=html;return t.content.firstElementChild;
@@ -310,13 +298,18 @@ function updateRangeNodes(map,parent,from,to,html) {
     parent.insertBefore(node,map.get(next)||null);map.set(i,node);
   }
 }
+function visibleBands(row,from,to){
+ let lo=0,hi=row.length;
+ while(lo<hi){const mid=(lo+hi)>>1;if(row[mid][2]+1<=from)lo=mid+1;else hi=mid;}
+ const result=[];for(let i=lo;i<row.length&&row[i][1]+1<to;i++)result.push(row[i]);return result;
+}
 function renderWindow(left,right,force=false) {
   // Three-day overscan avoids flashing on fast touch scroll while bounding DOM.
   const from=Math.max(0,left-2),to=Math.min(dayCount-1,right+2);
   if(force||left!==lastVisibleLeft||right!==lastVisibleRight){
     lastVisibleLeft=left;lastVisibleRight=right;
     for(const lane of laneRows){
-      const shown=lane.data.map(row=>row.some(b=>b[1]+1<right+2&&b[2]+1>left-1));
+      const shown=lane.data.map(row=>visibleBands(row,left-1,right+2).length>0);
       if(!shown.some(Boolean))shown[0]=true;
       lane.rows.forEach((row,i)=>{if(row.hidden===shown[i])row.hidden=!shown[i];});
     }
@@ -324,13 +317,14 @@ function renderWindow(left,right,force=false) {
   if(!force&&lastWindowStart>=0&&left>=lastWindowStart+1&&right<=lastWindowEnd-1)return;
   if(!force&&from===lastWindowStart&&to===lastWindowEnd)return;
   lastWindowStart=from;lastWindowEnd=to;
+  renderPhases(from,to);
   updateRangeNodes(dateNodes,datesEl,from,to,dateHTML);
   updateRangeNodes(gridNodes,gridEl,from,to,i=>'<span class="'+classDay(i)+'" style="--i:'+i+'"></span>');
   dateNodes.forEach((n,i)=>n.classList.toggle("selectedDay",i===selectedDay));
   gridNodes.forEach((n,i)=>n.classList.toggle("selectedDay",i===selectedDay));
   for(const lane of laneRows){
     lane.rows.forEach((row,index)=>{
-      const nodes=lane.nodes[index], wanted=lane.data[index].filter(b=>b[1]+1<to+1&&b[2]+1>from),ids=new Set(wanted.map(b=>b[0]));
+      const nodes=lane.nodes[index], wanted=visibleBands(lane.data[index],from,to+1),ids=new Set(wanted.map(b=>b[0]));
       for(const [id,node] of nodes)if(!ids.has(id)&&!node.contains(document.activeElement)){unwatch(node);node.remove();nodes.delete(id);}
       for(const b of wanted)if(!nodes.has(b[0])){
         const node=createNode(band(b));node.classList.toggle("done",completed.has(b[0]));
@@ -339,6 +333,60 @@ function renderWindow(left,right,force=false) {
     });
   }
 }
+const archiveYears=[2019,2020,2021,2022,2023,2024,2025],loadedYears=new Set(),yearPromises=new Map();
+const archiveRequestVersion="20270101-full";
+let archiveDirty=false,archiveRequestToken=0;
+function mergeArchive(data){
+ for(const [key,region] of Object.entries(data.art||{})){
+  archiveArt2026[key]=region;
+  const [sheet,x,y,w,h,fullH]=region;
+  atlasHeights.set(sheet,Math.max(atlasHeights.get(sheet)||0,fullH||Math.ceil((y+h)/260)*260));
+ }
+ let added=0;
+ for(const raw of data.events||[]){
+  if(db[raw.id])continue;
+  const e=prepareEvent(raw);events.push(e);db[e.id]=e;
+  if(e.art)historyArt[e.id]={file:e.art,source:e.artSource,kind:e.artLabel};
+  added++;
+ }
+ if(added)archiveDirty=true;
+}
+function flushArchive(){
+ if(!archiveDirty)return;
+ archiveDirty=false;const keep=checking?saved:sc.scrollLeft/step;
+ rebuildTracks();rebuildLaneDOM();
+ if(!checking)layout(keep);
+}
+function loadYear(y){
+ if(!archiveYears.includes(y)||loadedYears.has(y))return Promise.resolve();
+ if(yearPromises.has(y))return yearPromises.get(y);
+ const promise=fetch("history-"+y+".json?v="+archiveRequestVersion).then(r=>{
+  if(!r.ok)throw Error("档案加载失败 "+r.status);return r.json();
+ }).then(data=>{if(data.year!==y||!Array.isArray(data.events))throw Error("档案格式不正确");mergeArchive(data);loadedYears.add(y);})
+ .finally(()=>yearPromises.delete(y));
+ yearPromises.set(y,promise);return promise;
+}
+async function ensureYears(years){
+ const unique=[...new Set(years)].filter(y=>archiveYears.includes(y)&&!loadedYears.has(y));
+ if(!unique.length){flushArchive();return;}
+ await Promise.all(unique.map(loadYear));flushArchive();
+}
+const archiveStatus=$("#archiveStatus")||(()=>{const el=document.createElement("div");el.id="archiveStatus";el.hidden=true;el.setAttribute("role","status");sc.before(el);return el;})();
+let lastArchiveRequest="";
+function ensureWindow(left,right){
+ const years=[days[Math.max(0,left-2)].getUTCFullYear(),days[Math.min(dayCount-1,right+2)].getUTCFullYear()];
+ const needed=years.filter(y=>archiveYears.includes(y)&&!loadedYears.has(y));
+ if(!needed.length){archiveStatus.hidden=true;lastArchiveRequest="";return;}
+ const key=[...new Set(needed)].join(",");
+ if(lastArchiveRequest===key)return;
+ lastArchiveRequest=key;const token=++archiveRequestToken;
+ archiveStatus.hidden=false;archiveStatus.textContent="正在加载 "+key.replaceAll(",","、")+" 年历史活动…";
+ ensureYears(needed).then(()=>{if(token===archiveRequestToken){archiveStatus.hidden=true;lastArchiveRequest="";}}).catch(()=>{
+  if(token!==archiveRequestToken)return;
+  archiveStatus.hidden=false;archiveStatus.textContent="历史档案加载失败，点击重试。";lastArchiveRequest="";
+ });
+}
+archiveStatus.onclick=()=>{lastArchiveRequest="";sync(true);};
 function renderCards(arr) {
   return arr.length
     ? '<div class="cards">' +
@@ -481,7 +529,13 @@ function detail(id, origin) {
   } else inside.prepend(pic);
   $("#close").focus({ preventScroll: true });
 }
-function forDay(i) {
+async function forDay(i) {
+  const year=days[i].getUTCFullYear();
+  if(archiveYears.includes(year)&&!loadedYears.has(year)){
+    show('<h2 id="title">'+days[i].toISOString().slice(0,10)+'</h2><p id="dayLoading">正在读取历史活动…</p>');
+    try{await ensureYears([year]);}catch{if(dialog.open&&$("#dayLoading"))$("#dayLoading").textContent="历史档案加载失败，请关闭后重试。";return;}
+    if(!dialog.open||!$("#dayLoading"))return;
+  }
   const ids = new Set();
   tracks.slice(1).forEach((rows, k) => {
     if (active && active !== k + 1) return;
@@ -498,7 +552,7 @@ function forDay(i) {
   });
   show(
     '<h2 id="title">' +
-      fmt(i) +
+      days[i].toISOString().slice(0,10) +
       " · " +
       names[active] +
       "日程</h2><p>包含当日处于活动时段的项目和当日开启节点。仅预告起始日的活动不在后续日期重复列出。</p>" +
@@ -507,7 +561,7 @@ function forDay(i) {
 }
 function search() {
   show(
-    '<h2 id="title">搜索全部活动</h2><input type="search" aria-label="搜索活动" placeholder="查找干员、活动、时装或日期" id="query"><div id="results"></div>',
+    '<h2 id="title">搜索全部活动</h2><input type="search" aria-label="搜索活动" placeholder="查找干员、活动、时装或日期" id="query"><p id="searchLoading" class="empty"></p><div id="results"></div>',
   );
   let input = $("#query");
   let found=[], displayed=0;
@@ -523,11 +577,19 @@ function search() {
   $("#results").onclick=e=>{if(e.target.closest("[data-more-results]"))more();};
   input.oninput=()=>{
     const q=input.value.trim().toLowerCase();
-    found=events.filter(e=>[e.title,e.a,e.b,e.date].join(" ").toLowerCase().includes(q));
+    found=events.filter(e=>[e.title,e.a,e.b,e.date].join(" ").toLowerCase().includes(q)).sort((a,b)=>(b.start||"").localeCompare(a.start||""));
     more(true);
   };
   input.oninput();
   input.focus();
+  const loading=$("#searchLoading");
+  if(archiveYears.some(y=>!loadedYears.has(y))){
+    loading.textContent="正在加载全部历史档案，当前结果会自动补全…";
+    ensureYears(archiveYears).then(()=>{
+      if(!input.isConnected||!dialog.open)return;
+      loading.textContent="已搜索 2019 年开服至今全部档案";input.oninput();
+    }).catch(()=>{if(loading.isConnected)loading.textContent="部分历史档案读取失败，请重新打开搜索重试。";});
+  }else loading.textContent="已搜索 2019 年开服至今全部档案";
 }
 function view(on) {
   if (!checking) saved = sc.scrollLeft / step;
@@ -567,14 +629,15 @@ function sync(force=false,source=sc) {
   slider.value=max>0?(1000*x)/max:0;
   const left=Math.max(0,Math.min(dayCount-1,Math.floor(saved+.001))),
     right=Math.max(left,Math.min(dayCount-1,Math.ceil((x+space)/step)-1));
-  const m=(days[left].getUTCMonth()+1)+" 月";
+  const m=days[left].getUTCFullYear()===new Date(nowCN).getUTCFullYear()?(days[left].getUTCMonth()+1)+" 月":String(days[left].getUTCFullYear()).slice(-2)+"年"+(days[left].getUTCMonth()+1)+"月";
   if(month.textContent!==m)month.textContent=m;
-  const mt=days[left].getUTCFullYear()+"年"+m;if(month.title!==mt)month.title=mt;
+  const mt=days[left].getUTCFullYear()+"年"+(days[left].getUTCMonth()+1)+"月";if(month.title!==mt)month.title=mt;
   const label=fmt(left)+" 至 "+fmt(right);
   if(slider.getAttribute("aria-valuetext")!==label)slider.setAttribute("aria-valuetext",label);
   if(prev.disabled!==(x<1))prev.disabled=x<1;
   if(next.disabled!==(x>=max-1))next.disabled=x>=max-1;
   renderWindow(left,right,force);
+  ensureWindow(left,right);
 }
 function queueSync(source) {
   scrollSource=source;
@@ -616,29 +679,15 @@ slider.oninput = () => {
 prev.onclick = () => turn(-1);
 next.onclick = () => turn(1);
 $("#zoom").onchange = () => layout(saved);
-$("#jump").onclick = () =>
-  show(
-    '<h2 id="title">跳转到日期</h2><div class="shortcuts">' +
-      [
-        ...historyVersions.map(v => [Math.floor(dateIndex(v.start)), v.label]),
-      ]
-        .map(([i, s]) => '<button data-jump="' + i + '">' + s + "</button>")
-        .join("") +
-      '</div><div class="calendarPicker">' +
-      days
-        .map(
-          (d, i) =>
-            '<button class="' +
-            classDay(i) +
-            '" data-jump="' +
-            i +
-            '">' +
-            String(d.getUTCFullYear()).slice(-2) + "." + fmt(i) +
-            "</button>",
-        )
-        .join("") +
-      "</div>",
-  );
+function renderPicker(year){
+ const years=[...new Set(days.map(d=>d.getUTCFullYear()))];
+ const ys=year||days[Math.max(0,Math.min(dayCount-1,Math.floor(saved)))].getUTCFullYear();
+ const controls='<div class="yearPicker" aria-label="选择年份">'+years.map(y=>'<button data-pick-year="'+y+'" aria-pressed="'+(ys===y)+'">'+y+'</button>').join("")+'</div>';
+ const phases=historyVersions.filter(v=>+v.start.slice(0,4)===ys).map(v=>'<button data-jump="'+Math.floor(dateIndex(v.start))+'">'+escapeHtml(v.label)+'</button>').join("");
+ const cells=days.map((d,i)=>d.getUTCFullYear()===ys?'<button class="'+classDay(i)+'" data-jump="'+i+'">'+String(ys).slice(-2)+"."+fmt(i)+'</button>':"").join("");
+ show('<h2 id="title">跳转到日期 / 活动阶段</h2>'+controls+'<div class="shortcuts">'+phases+'</div><div class="calendarPicker">'+cells+'</div>');
+}
+$("#jump").onclick=()=>renderPicker();
 $("#today").onclick = () => {
   selectedDay=-1;lastWindowStart=-1;
   scroll(Math.max(0, indexToday - 1) * step, true);
@@ -653,7 +702,7 @@ $("#pending").onchange = drawList;
 $("#find").onclick = search;
 $("#help").onclick = () =>
   show(
-    '<h2 id="title">使用日历</h2><p>拖动日期栏、版本栏或下方活动时间轴，也可滑动触控板或使用上方滑轨翻阅。点击日期查看当天项目，点色条查奖励和官方链接。已扩展 2026 全年国服活动与轮换档案，跨年仍有效的活动保留真实截止时间。常驻寻访及部分档案补充来自 PRTS，具体以详情来源为准。当前收录范围不是单一版本持续时间。点月份可按活动阶段跳转。仅公布档期的项目列于待定预告，不假设具体日期；已结束或仅作信息提示的项目不计入待办。明确至几点结束的活动按官方北京时间展示。</p><p>把焦点放到时间轴后，用左右方向键移动一天，Page Up 和 Page Down 翻页，Home 和 End 到达两端。按 / 搜索，Esc 关闭弹窗。</p><p>清单只保存在当前浏览器。点击右上角“下载月图”可保存从今天起未来 30 天的 PNG 时间轴（最多 30 天，末尾不足按实际天数导出，不受当前筛选影响）。国服时间为 UTC+8，资料为非官方整理，请以游戏内及官方公告为准。</p>',
+    '<h2 id="title">使用日历</h2><p>拖动日期栏、版本栏或下方活动时间轴，也可滑动触控板或使用上方滑轨翻阅。点击日期查看当天项目，点色条查奖励和官方链接。已扩展自 2019 年开服起的国服活动与轮换档案，历史年份按需加载，跨年仍有效的活动保留真实截止时间。常驻寻访及部分档案补充来自 PRTS，具体以详情来源为准。当前收录范围不是单一版本持续时间。点月份可按活动阶段跳转。仅公布档期的项目列于待定预告，不假设具体日期；已结束或仅作信息提示的项目不计入待办。明确至几点结束的活动按官方北京时间展示。</p><p>把焦点放到时间轴后，用左右方向键移动一天，Page Up 和 Page Down 翻页，Home 和 End 到达两端。按 / 搜索，Esc 关闭弹窗。</p><p>清单只保存在当前浏览器。点击右上角“下载月图”可保存从今天起未来 30 天的 PNG 时间轴（最多 30 天，末尾不足按实际天数导出，不受当前筛选影响）。国服时间为 UTC+8，资料为非官方整理，请以游戏内及官方公告为准。</p>',
   );
 $("#back").onclick = () => window.scrollTo(0, 0);
 $("#close").onclick = () => dialog.close();
@@ -708,6 +757,7 @@ document.addEventListener("click", (e) => {
   let b = e.target.closest("button");
   if (!b) return;
   let d = b.dataset;
+  if(d.pickYear!==undefined){renderPicker(+d.pickYear);return;}
   if (d.jump !== undefined) {
     jumpToDay(d.jump);
     return;

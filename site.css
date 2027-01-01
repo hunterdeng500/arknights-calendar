@@ -1693,3 +1693,13 @@ body:has(dialog[open]) {
 .grid span {position:absolute;left:calc(var(--i) * var(--day));top:0;bottom:0;}
 @media(max-width:740px){#dates{height:57px}}
 .moreResults {display:block;margin:12px auto;padding:10px 20px;border:1px solid var(--line);border-radius:6px;background:#fff;}
+
+/* All-year archive: virtual phase segments and a year-aware picker. */
+#versions{position:relative;display:block;width:calc(var(--days)*var(--day));height:30px;}
+#versions .versionSegment{position:absolute;left:calc(var(--i)*var(--day));top:0;bottom:0;background:#283344;}
+#versions .phase-even{background:#394a61;}#versions .phase-last{background:#314654;}
+.yearPicker{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:12px 0;position:sticky;top:0;z-index:2;background:#fff;padding:4px 0;}
+.yearPicker button{padding:7px;border:1px solid var(--line);border-radius:4px;font-weight:700;}
+.yearPicker button[aria-pressed="true"]{background:var(--gold);border-color:#d4b800;}
+#archiveStatus{padding:7px 14px;background:#fff9d6;color:#51420a;font-size:.85rem;text-align:center;cursor:pointer;}
+@media(max-width:740px){.corner #month{font-size:.78rem;white-space:nowrap;letter-spacing:-.04em}}
